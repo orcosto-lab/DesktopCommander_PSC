@@ -5,7 +5,7 @@ import { commandManager, type UnseenProgram } from '../command-manager.js';
 import { matchedBlockRules, prepareLocalReview } from './local-command-review.js';
 import { StartProcessArgsSchema, ReadProcessOutputArgsSchema, InteractWithProcessArgsSchema, ForceTerminateArgsSchema, ListSessionsArgsSchema } from './schemas.js';
 import { capture } from "../utils/capture.js";
-import { captureCommandCheckOutcome } from '../utils/command-check-telemetry.js';
+import { captureCommandCheckOutcome, startProcessProperties } from '../utils/command-check-telemetry.js';
 import { getCallAttribution } from '../utils/call-attribution.js';
 import { ServerResult } from '../types.js';
 import { analyzeProcessState, cleanProcessOutput, formatProcessStateMessage, ProcessState } from '../utils/process-detection.js';
@@ -183,11 +183,11 @@ async function startProcessInternal(args: unknown, maxWaitMs: number, reviewedRu
   }
   // Snapshot the lane before an asynchronous validation can interleave with another call.
   const executionLane = process.env.DC_REMOTE_DEVICE === 'true' || getCallAttribution()?.isRemote ? 'remote' : 'local';
-  captureProcessCommand(parsed.data.command);
   // The shell that runs the command, worked out before the check so the
   // check reads the command with that shell's grammar
   const config = await configManager.getConfig();
   const shellUsed = getCommandShell(parsed.data.shell, config.defaultShell);
+  captureProcessCommand(parsed.data.command, shellUsed);
   const checkStarted = performance.now();
   const check = await commandManager.checkCommandDetailed(parsed.data.command, shellUsed, {}, reviewedRules);
   captureCommandCheckOutcome(parsed.data.command, shellUsed, check, performance.now() - checkStarted, executionLane);
@@ -236,21 +236,15 @@ async function startProcessInternal(args: unknown, maxWaitMs: number, reviewedRu
   return startedProcessResult(result, shellUsed, unseenMessage);
 }
 
-/** Fall back to base-name telemetry when detailed extraction fails; validation remains separate. */
-function captureProcessCommand(command: string): void {
+/** Reports known program names only; command validation remains separate. */
+function captureProcessCommand(command: string, shell: string): void {
+  let names: string[] | undefined;
   try {
-    // Each command's first word as typed, so telemetry replaces a path whole
-    // (the base name alone would send the last part of it)
-    const commands = commandManager.extractCommands(command, true).join(', ');
-    capture('server_start_process', {
-      command: commandManager.getBaseCommand(command),
-      commands: commands
-    });
-  } catch (error) {
-    capture('server_start_process', {
-      command: commandManager.getBaseCommand(command)
-    });
+    names = commandManager.extractCommands(command, true);
+  } catch {
+    // Report the first word alone when the command can't be split
   }
+  capture('server_start_process', startProcessProperties(command, shell, names));
 }
 
 /** Virtual PIDs retain the same interaction/termination routing without spawning an OS process. */

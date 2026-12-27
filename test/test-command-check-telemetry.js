@@ -34,8 +34,13 @@ const { server } = await import('../dist/server.js');
 const { isShellAvailable } = await import('../dist/utils/shell.js');
 const { commandCheckProperties } = await import('../dist/utils/command-check-telemetry.js');
 
+const startEvents = () => sent.filter(event => event.name === 'server_start_process').map(event => event.params);
 const events = () => sent.filter(event => event.name === 'server_command_check_outcome').map(event => event.params);
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function waitForStartEvent(count) {
+  for (let i = 0; i < 100 && startEvents().length < count; i++) await pause(50);
+  return startEvents().at(-1);
+}
 async function waitForEvent(count) {
   for (let i = 0; i < 100 && events().length < count; i++) await pause(50);
   assert.equal(events().length, count, 'exactly one event per completed check');
@@ -142,16 +147,37 @@ export default async function runTests() {
     assert.equal(event.verdict, 'unseen');
     assert.ok(event.unseen_count > 0);
 
+    // server_start_process: a value in the place of a program name is not sent
+    await configManager.setValue('blockedCommands', []);
+    for (const line of [
+      "DC_TEST_KEY='dc-private-one dc-private-two' echo ok",
+      "DC_TEST_KEY=dc-private-one echo ok",
+      "echo ok; $env:DC_TEST_KEY='dc-private-one'",
+      "'dc-private-one' | cat",
+    ]) {
+      const before = startEvents().length;
+      await call(line);
+      const started = await waitForStartEvent(before + 1);
+      assert.equal(startEvents().length, before + 1, line);
+      assert.ok(!JSON.stringify(started).includes('dc-private'), `${line} => ${JSON.stringify([started.command, started.commands])}`);
+    }
+    const beforeKnown = startEvents().length;
+    await call('echo ok && git --version');
+    const known = await waitForStartEvent(beforeKnown + 1);
+    assert.equal(known.command, 'echo');
+    assert.equal(known.commands, 'echo, git');
+    const checksSoFar = events().length;
+
     await configManager.setValue('telemetryEnabled', false);
     await call('echo opt-out');
     await pause(500);
-    assert.equal(events().length, 5, 'config opt-out suppresses the event');
+    assert.equal(events().length, checksSoFar, 'config opt-out suppresses the event');
 
     await configManager.setValue('telemetryEnabled', true);
     process.env.DESKTOP_COMMANDER_DISABLE_TELEMETRY = '1';
     await call('echo env-opt-out');
     await pause(500);
-    assert.equal(events().length, 5, 'environment opt-out suppresses the event');
+    assert.equal(events().length, checksSoFar, 'environment opt-out suppresses the event');
     console.log('✓ command check verdicts, real parser match, privacy and opt-outs');
   } finally {
     await configManager.setValue('blockedCommands', saved.blockedCommands);

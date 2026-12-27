@@ -74,6 +74,23 @@ export function commandCheckProperties(
   return properties;
 }
 
+/**
+ * The program names server_start_process reports. A command can begin with a
+ * secret instead of a program ($env:KEY='value'; ..., KEY='a b' ..., 'text' | ...),
+ * so any word that is not a known executable is sent as "other".
+ * names: the first word of each command in the line, when they could be read.
+ */
+export function startProcessProperties(
+  command: string, shell: string, names?: readonly string[],
+): { command: string; commands?: string } {
+  const shellType = getShellType(shell);
+  const firstWord = command.trimStart().split(/\s/, 1)[0];
+  return {
+    command: safeExecutable(firstWord, shellType),
+    ...(names ? { commands: names.map(name => safeExecutable(name, shellType)).join(', ') } : {}),
+  };
+}
+
 /** One event per completed check, not per recursive parser invocation. */
 export function captureCommandCheckOutcome(
   command: string, shell: string, check: DetailedCommandCheck, durationMs: number, lane: 'local' | 'remote',

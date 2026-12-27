@@ -92,9 +92,9 @@ async function testCommandThatStartsWithAPath() {
 
   await callTool({ method: 'tools/call', params: { name: 'start_process', arguments: { command: `${program} --flag`, timeout_ms: 2000 } } }, {});
 
-  // start_process reports the command's first word(s): here a path, so replaced whole
+  // start_process reports known program names only: a path to any other program is "other"
   const events = (await sentEvents('server_start_process')).map(({ command, commands }) => ({ command, commands }));
-  assert.deepStrictEqual(events, [{ command: '[PATH]', commands: '[PATH]' }]);
+  assert.deepStrictEqual(events, [{ command: 'other', commands: 'other' }]);
   assertNothingSent(['john', 'smith', 'run.sh']);
 }
 
